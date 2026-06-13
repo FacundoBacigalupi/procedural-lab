@@ -1,0 +1,100 @@
+// GPU Density Field
+//
+// Kernel GenerateDensity:
+//   Fills a flat RWStructuredBuffer<float> with 3-D FBM values so the CPU
+//   can run marching cubes without any noise computation on the main thread.
+//
+// Density convention used by the controller:
+//   density > 0  → solid    (inside the surface)
+//   density ≤ 0  → air      (outside the surface)
+//
+// Domain warping (_WarpStrength > 0) displaces the sample point by a second
+// noise pass, producing the organic "folded" look seen in caves and clouds.
+// Vertical bias pushes the open isosurface upward so terrain-like shapes
+// appear naturally without an explicit height function.
+
+#pragma kernel GenerateDensity
+
+// Flat [DimX × DimY × DimZ] density buffer — easy CPU readback via GetData.
+RWStructuredBuffer<float> _DensityBuf;
+
+int   _DimX, _DimY, _DimZ;
+float _CellSize;      // world units per voxel side
+float _NoiseFreq;     // 1 / (feature size in world units)
+float _Lacunarity;    // frequency scale per FBM octave  (typical 2.0)
+float _Persistence;   // amplitude scale per FBM octave  (typical 0.5)
+int   _Octaves;       // FBM octave count
+float _OffsetX, _OffsetY, _OffsetZ;  // world-space origin (seed-derived)
+float _AnimTime;      // Time.time * animSpeed — drifts the field each frame
+float _WarpStrength;  // domain-warp displacement magnitude  (0 = disabled)
+float _VertBias;      // how strongly the vertical gradient pushes the surface up
+
+// ── 3-D Value Noise ───────────────────────────────────────────────────────
+
+float Hash13(float3 p)
+{
+    p  = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float Noise3D(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    float3 u = f * f * (3.0 - 2.0 * f);
+
+    return lerp(
+        lerp(lerp(Hash13(i),                    Hash13(i + float3(1,0,0)), u.x),
+             lerp(Hash13(i + float3(0,1,0)),    Hash13(i + float3(1,1,0)), u.x), u.y),
+        lerp(lerp(Hash13(i + float3(0,0,1)),    Hash13(i + float3(1,0,1)), u.x),
+             lerp(Hash13(i + float3(0,1,1)),    Hash13(i + float3(1,1,1)), u.x), u.y),
+        u.z);
+}
+
+// 3-D FBM — output ∈ [0, ~1], mean ≈ 0.5.
+float FBM3D(float3 p)
+{
+    float v = 0.0, a = 0.5, f = 1.0;
+    [loop]
+    for (int i = 0; i < 8; i++)
+    {
+        if (i >= _Octaves) break;
+        v += a * Noise3D(p * f);
+        f *= _Lacunarity;
+        a *= _Persistence;
+    }
+    return v;
+}
+
+// ── Kernel ────────────────────────────────────────────────────────────────
+
+[numthreads(4, 4, 4)]
+void GenerateDensity(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _DimX || (int)id.y >= _DimY || (int)id.z >= _DimZ) return;
+
+    int    idx    = id.x + id.y * _DimX + id.z * _DimX * _DimY;
+    float3 worldP = float3(id.x * _CellSize + _OffsetX,
+                            id.y * _CellSize + _OffsetY,
+                            id.z * _CellSize + _OffsetZ);
+    float3 p      = worldP * _NoiseFreq + float3(_AnimTime * 0.04, 0.0, 0.0);
+
+    // Domain warp: a second noise pass displaces the sample point,
+    // creating folded, cave-like organic shapes.
+    if (_WarpStrength > 0.001)
+    {
+        float3 warp = float3(Noise3D(p + float3(1.7, 9.2, 0.3)),
+                              Noise3D(p + float3(8.3, 2.8, 5.1)),
+                              Noise3D(p + float3(4.1, 7.5, 1.8)));
+        p += (warp - 0.5) * _WarpStrength;
+    }
+
+    // Vertical bias: open air above, dense below  →  terrain-like isosurface.
+    // _VertBias = 0: uniform caves; _VertBias = 1: grounded terrain.
+    float yt    = 1.0 - (float)id.y / (float)max(_DimY - 1, 1);
+    float bias  = (yt - 0.5) * _VertBias;
+
+    // density > 0 → solid, density ≤ 0 → air.
+    _DensityBuf[idx] = FBM3D(p) - 0.5 + bias;
+}

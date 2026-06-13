@@ -1,0 +1,215 @@
+// GPU Marching Cubes — full MC pipeline on the GPU.
+//
+//   Kernel GenerateDensity  →  flat RWStructuredBuffer<float>
+//   Kernel ExtractSurface   →  AppendStructuredBuffer<MCTriangle>
+//
+// The controller dispatches both kernels, then uses CopyCount to learn
+// how many triangles were actually produced and reads only those back.
+//
+// Triangle winding follows Unity's CCW convention (Bourke tables output CW
+// when Y-up, so we swap vertices b↔c on append).
+//
+// Smooth normals are estimated from the density gradient at each edge vertex
+// via central differences on the already-written density buffer.
+
+#pragma kernel GenerateDensity
+#pragma kernel ExtractSurface
+
+// ── Shared resources ──────────────────────────────────────────────────────
+RWStructuredBuffer<float>          _DensityBuf;   // flat [DimX × DimY × DimZ]
+StructuredBuffer<int>              _EdgeTable;    // [256]        — bitmask of intersected edges
+StructuredBuffer<int>              _TriTable;     // [256 × 16]  — flat, edge triples, -1 terminated
+
+// Each thread appends 0–5 triangles; GPU manages the counter atomically.
+struct MCTriangle
+{
+    float3 a, b, c;        // positions
+    float3 na, nb, nc;     // smooth normals (from density gradient)
+    float3 color;          // height-based biome color
+};
+AppendStructuredBuffer<MCTriangle> _TriangleBuf;
+
+// ── Parameters (set by GPUMCController) ──────────────────────────────────
+int   _DimX, _DimY, _DimZ;
+float _CellSize;
+float _NoiseFreq;
+float _Lacunarity;
+float _Persistence;
+int   _Octaves;
+float _OffsetX, _OffsetY, _OffsetZ;
+float _AnimTime;
+float _WarpStrength;
+float _VertBias;
+
+// ── Static cube topology (Bourke convention: corners 0-3 on z=0 face) ────
+// CornerOffset[i*3 .. i*3+2] = (dx, dy, dz) for corner i
+static const int s_co[24] =
+{
+    0,0,0,  1,0,0,  1,1,0,  0,1,0,
+    0,0,1,  1,0,1,  1,1,1,  0,1,1
+};
+
+// EdgePairs[e*2], [e*2+1] = the two corner indices that edge e connects
+static const int s_ep[24] =
+{
+    0,1,  1,2,  2,3,  3,0,
+    4,5,  5,6,  6,7,  7,4,
+    0,4,  1,5,  2,6,  3,7
+};
+
+// ── 3-D Value Noise ───────────────────────────────────────────────────────
+
+float Hash13(float3 p)
+{
+    p  = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float Noise3D(float3 p)
+{
+    float3 i = floor(p), f = frac(p);
+    float3 u = f * f * (3.0 - 2.0 * f);
+    return lerp(
+        lerp(lerp(Hash13(i),                   Hash13(i+float3(1,0,0)), u.x),
+             lerp(Hash13(i+float3(0,1,0)),      Hash13(i+float3(1,1,0)), u.x), u.y),
+        lerp(lerp(Hash13(i+float3(0,0,1)),      Hash13(i+float3(1,0,1)), u.x),
+             lerp(Hash13(i+float3(0,1,1)),      Hash13(i+float3(1,1,1)), u.x), u.y),
+        u.z);
+}
+
+float FBM3D(float3 p)
+{
+    float v = 0, a = 0.5, f = 1;
+    [loop]
+    for (int i = 0; i < 8; i++)
+    {
+        if (i >= _Octaves) break;
+        v += a * Noise3D(p * f);
+        f *= _Lacunarity;
+        a *= _Persistence;
+    }
+    return v;
+}
+
+float3 HeightColor(float t)
+{
+    if (t < 0.10) return float3(0.05, 0.15, 0.45);
+    if (t < 0.18) return float3(0.15, 0.35, 0.65);
+    if (t < 0.25) return float3(0.85, 0.80, 0.55);
+    if (t < 0.55) return float3(0.30, 0.60, 0.20);
+    if (t < 0.75) return float3(0.50, 0.40, 0.30);
+    return              float3(0.90, 0.92, 0.95);
+}
+
+// ── Density buffer helpers ────────────────────────────────────────────────
+
+float SampleD(int x, int y, int z)
+{
+    x = clamp(x, 0, _DimX - 1);
+    y = clamp(y, 0, _DimY - 1);
+    z = clamp(z, 0, _DimZ - 1);
+    return _DensityBuf[x + y * _DimX + z * _DimX * _DimY];
+}
+
+// Central-difference gradient — used for smooth per-vertex normals.
+float3 DensityGrad(int x, int y, int z)
+{
+    float3 g = float3(SampleD(x+1,y,z) - SampleD(x-1,y,z),
+                       SampleD(x,y+1,z) - SampleD(x,y-1,z),
+                       SampleD(x,y,z+1) - SampleD(x,y,z-1));
+    return length(g) > 1e-6 ? normalize(g) : float3(0,1,0);
+}
+
+// ── Kernel 0 — density field ──────────────────────────────────────────────
+
+[numthreads(4, 4, 4)]
+void GenerateDensity(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _DimX || (int)id.y >= _DimY || (int)id.z >= _DimZ) return;
+
+    int    idx = id.x + id.y * _DimX + id.z * _DimX * _DimY;
+    float3 wp  = float3(id.x * _CellSize + _OffsetX,
+                         id.y * _CellSize + _OffsetY,
+                         id.z * _CellSize + _OffsetZ);
+    float3 p   = wp * _NoiseFreq + float3(_AnimTime * 0.04, 0, 0);
+
+    if (_WarpStrength > 0.001)
+    {
+        float3 w = float3(Noise3D(p + float3(1.7,9.2,0.3)),
+                           Noise3D(p + float3(8.3,2.8,5.1)),
+                           Noise3D(p + float3(4.1,7.5,1.8)));
+        p += (w - 0.5) * _WarpStrength;
+    }
+
+    float yt  = 1.0 - (float)id.y / (float)max(_DimY - 1, 1);
+    float bias = (yt - 0.5) * _VertBias;
+    _DensityBuf[idx] = FBM3D(p) - 0.5 + bias;
+}
+
+// ── Kernel 1 — GPU marching cubes ─────────────────────────────────────────
+//
+// Each thread handles one voxel.  It samples the 8 density corners, looks up
+// which edges are crossed (EdgeTable), interpolates a vertex on each crossed
+// edge (with a gradient-based normal), then appends 0-5 triangles using the
+// TriTable — all without any CPU involvement.
+
+[numthreads(4, 4, 4)]
+void ExtractSurface(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _DimX-1 || (int)id.y >= _DimY-1 || (int)id.z >= _DimZ-1) return;
+
+    // ── Sample 8 corners, build case index ───────────────────────────────
+    float cv[8];
+    int   caseIdx = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        int cx = (int)id.x + s_co[i*3  ];
+        int cy = (int)id.y + s_co[i*3+1];
+        int cz = (int)id.z + s_co[i*3+2];
+        cv[i] = SampleD(cx, cy, cz);
+        if (cv[i] > 0.0) caseIdx |= (1 << i);
+    }
+
+    int edgeMask = _EdgeTable[caseIdx];
+    if (edgeMask == 0) return;   // all-inside or all-outside
+
+    // ── Interpolate vertex position and normal on each intersected edge ───
+    float3 ev[12], en[12];
+    for (int e = 0; e < 12; e++)
+    {
+        if ((edgeMask & (1 << e)) == 0) continue;
+
+        int ai = s_ep[e*2], bi = s_ep[e*2+1];
+        float da = cv[ai], db = cv[bi];
+        float t  = clamp(da / (da - db + 1e-7), 0.0, 1.0);
+
+        int3 ca = int3((int)id.x + s_co[ai*3], (int)id.y + s_co[ai*3+1], (int)id.z + s_co[ai*3+2]);
+        int3 cb = int3((int)id.x + s_co[bi*3], (int)id.y + s_co[bi*3+1], (int)id.z + s_co[bi*3+2]);
+
+        ev[e] = lerp(float3(ca) * _CellSize, float3(cb) * _CellSize, t);
+
+        // Gradient points into the solid; negate for outward surface normal.
+        int3 cp = (int3)round(lerp(float3(ca), float3(cb), t));
+        en[e] = -DensityGrad(cp.x, cp.y, cp.z);
+    }
+
+    // ── Emit triangles (up to 5 per voxel) ───────────────────────────────
+    for (int ti = 0; ti < 15; ti += 3)
+    {
+        int e0 = _TriTable[caseIdx * 16 + ti    ];
+        int e1 = _TriTable[caseIdx * 16 + ti + 1];
+        int e2 = _TriTable[caseIdx * 16 + ti + 2];
+        if (e0 < 0) break;
+
+        MCTriangle tri;
+        // Swap b↔c to convert Bourke CW winding → Unity CCW winding.
+        tri.a  = ev[e0]; tri.b  = ev[e2]; tri.c  = ev[e1];
+        tri.na = en[e0]; tri.nb = en[e2]; tri.nc = en[e1];
+
+        float yt  = ev[e0].y / (float)(max(_DimY - 1, 1) * _CellSize);
+        tri.color = HeightColor(saturate(yt));
+
+        _TriangleBuf.Append(tri);
+    }
+}

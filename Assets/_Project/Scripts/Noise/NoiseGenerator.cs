@@ -5,8 +5,30 @@ namespace ProceduralLab.Noise
     // Generates a 2D noise map using Fractional Brownian Motion (FBM).
     // FBM layers multiple Perlin noise samples (octaves) at increasing frequencies
     // and decreasing amplitudes to produce natural-looking results.
+    //
+    // Optionally applies domain warping: a secondary FBM pass displaces the sample
+    // coordinates before the main FBM, creating organic river-like shapes.
     public static class NoiseGenerator
     {
+        // Core FBM evaluator — samples Perlin noise at (sx, sy) using the provided
+        // per-octave offsets. Exposed as public so callers can reuse the same offsets
+        // for the warp pass and the main pass with different octave counts.
+        public static float SampleFBM(float sx, float sy, int octaves,
+                                       float persistence, float lacunarity,
+                                       Vector2[] octaveOffsets)
+        {
+            float value = 0f, amplitude = 1f, frequency = 1f;
+            for (int o = 0; o < octaves; o++)
+            {
+                float px = sx * frequency + octaveOffsets[o].x;
+                float py = sy * frequency + octaveOffsets[o].y;
+                value    += (Mathf.PerlinNoise(px, py) * 2f - 1f) * amplitude;
+                amplitude *= persistence;
+                frequency *= lacunarity;
+            }
+            return value;
+        }
+
         // Returns a 2D float array where every value is in [0, 1] after normalization.
         public static float[,] GenerateNoiseMap(int width, int height, NoiseSettings settings)
         {
@@ -33,30 +55,25 @@ namespace ProceduralLab.Noise
             {
                 for (int x = 0; x < width; x++)
                 {
-                    float amplitude  = 1f;
-                    float frequency  = 1f;
-                    float noiseValue = 0f;
+                    // Center the sample around the origin so zooming in/out is symmetric.
+                    float sx = (x - halfW) / settings.scale;
+                    float sy = (y - halfH) / settings.scale;
 
-                    for (int o = 0; o < settings.octaves; o++)
+                    // Domain warping: displace (sx, sy) by a secondary FBM before the main pass.
+                    // Offsets (0, 1.7) and (3.4, 5.1) are IQ's classic decorrelation constants.
+                    if (settings.enableWarp)
                     {
-                        // Center the sample around the origin so zooming in/out is symmetric.
-                        float sampleX = (x - halfW) / settings.scale * frequency + octaveOffsets[o].x;
-                        float sampleY = (y - halfH) / settings.scale * frequency + octaveOffsets[o].y;
-
-                        // Mathf.PerlinNoise returns [0, 1]; remap to [-1, 1] so octaves cancel out
-                        // rather than always adding positively.
-                        float perlin = Mathf.PerlinNoise(sampleX, sampleY) * 2f - 1f;
-
-                        noiseValue += perlin * amplitude;
-
-                        // Each successive octave: amplitude shrinks by persistence (e.g. 0.5),
-                        // frequency grows by lacunarity (e.g. 2.0).
-                        amplitude *= settings.persistence;
-                        frequency *= settings.lacunarity;
+                        float qx = SampleFBM(sx,       sy,       settings.warpOctaves, settings.persistence, settings.lacunarity, octaveOffsets);
+                        float qy = SampleFBM(sx + 1.7f, sy + 3.4f, settings.warpOctaves, settings.persistence, settings.lacunarity, octaveOffsets);
+                        sx += settings.warpStrength * qx;
+                        sy += settings.warpStrength * qy;
                     }
 
-                    map[x, y] = noiseValue;
+                    float noiseValue = SampleFBM(sx, sy, settings.octaves,
+                                                  settings.persistence, settings.lacunarity,
+                                                  octaveOffsets);
 
+                    map[x, y] = noiseValue;
                     if (noiseValue > maxValue) maxValue = noiseValue;
                     if (noiseValue < minValue) minValue = noiseValue;
                 }
@@ -70,7 +87,7 @@ namespace ProceduralLab.Noise
             return map;
         }
 
-        // World-space variant used by chunked terrain (Phase 4+).
+        // World-space variant used by chunked terrain.
         // Does NOT center the sample — uses absolute world coordinates so adjacent
         // chunks sample a continuous region of noise space and produce seamless seams.
         // Normalizes using the theoretical FBM amplitude range instead of per-chunk
@@ -97,15 +114,20 @@ namespace ProceduralLab.Noise
             {
                 for (int x = 0; x < width; x++)
                 {
-                    float amplitude = 1f, frequency = 1f, noiseValue = 0f;
-                    for (int o = 0; o < settings.octaves; o++)
+                    float sx = (worldOffset.x + x) / settings.scale;
+                    float sy = (worldOffset.y + z) / settings.scale;
+
+                    if (settings.enableWarp)
                     {
-                        float sampleX = (worldOffset.x + x) / settings.scale * frequency + octaveOffsets[o].x;
-                        float sampleY = (worldOffset.y + z) / settings.scale * frequency + octaveOffsets[o].y;
-                        noiseValue += (Mathf.PerlinNoise(sampleX, sampleY) * 2f - 1f) * amplitude;
-                        amplitude  *= settings.persistence;
-                        frequency  *= settings.lacunarity;
+                        float qx = SampleFBM(sx,       sy,       settings.warpOctaves, settings.persistence, settings.lacunarity, octaveOffsets);
+                        float qy = SampleFBM(sx + 1.7f, sy + 3.4f, settings.warpOctaves, settings.persistence, settings.lacunarity, octaveOffsets);
+                        sx += settings.warpStrength * qx;
+                        sy += settings.warpStrength * qy;
                     }
+
+                    float noiseValue = SampleFBM(sx, sy, settings.octaves,
+                                                  settings.persistence, settings.lacunarity,
+                                                  octaveOffsets);
                     // Map from [-maxAmplitude, +maxAmplitude] to [0, 1].
                     map[x, z] = Mathf.Clamp01((noiseValue + maxAmplitude) / (2f * maxAmplitude));
                 }

@@ -5,7 +5,7 @@ using ProceduralLab.Noise;
 
 namespace ProceduralLab.Shaders
 {
-    // Phase 8 – Procedural Shaders demo scene.
+    // Procedural Shaders demo scene.
     // Creates three preview objects at runtime:
     //   1. Water plane  – ProceduralLab/ProceduralWater  (animated transparency + fresnel)
     //   2. Lava plane   – ProceduralLab/ProceduralLava   (animated emission + crust)

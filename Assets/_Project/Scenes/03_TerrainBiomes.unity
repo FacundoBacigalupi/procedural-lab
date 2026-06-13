@@ -132,6 +132,7 @@ GameObject:
   - component: {fileID: 299890497}
   - component: {fileID: 299890496}
   - component: {fileID: 299890495}
+  - component: {fileID: 299890500}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -265,13 +266,32 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 299890494}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 50, z: 0}
+  m_LocalRotation: {x: 0.35355338, y: 0.35355338, z: -0.1464466, w: 0.8535535}
+  m_LocalPosition: {x: 0, y: 60, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_LocalEulerAnglesHint: {x: 45, y: 45, z: 0}
+--- !u!114 &299890500
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 299890494}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 47804076beadd7d40bfc9de6b03913b5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  terrain: {fileID: 1720967027}
+  brushRadius: 5
+  brushStrength: 0.005
+  maxDistance: 500
+  scrollSensitivity: 0.5
+  minRadius: 1
+  maxRadius: 40
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0
@@ -405,6 +425,7 @@ GameObject:
   - component: {fileID: 1720967029}
   - component: {fileID: 1720967028}
   - component: {fileID: 1720967027}
+  - component: {fileID: 1720967030}
   m_Layer: 0
   m_Name: BiomeTerrain
   m_TagString: Untagged
@@ -445,6 +466,10 @@ MonoBehaviour:
     meshScale: 1
     heightMultiplier: 20
     waterLevel: 0.4
+    enableFalloff: 0
+    falloffStart: 0.4
+    falloffEnd: 0.9
+    squareFalloff: 0
     noiseSettings:
       seed: 0
       scale: 50
@@ -452,6 +477,9 @@ MonoBehaviour:
       persistence: 0.5
       lacunarity: 2
       offset: {x: 0, y: 0}
+      enableWarp: 0
+      warpStrength: 1
+      warpOctaves: 2
   temperatureNoise:
     seed: 1000
     scale: 120
@@ -459,6 +487,9 @@ MonoBehaviour:
     persistence: 0.5
     lacunarity: 2
     offset: {x: 0, y: 0}
+    enableWarp: 0
+    warpStrength: 1
+    warpOctaves: 2
   humidityNoise:
     seed: 2000
     scale: 100
@@ -466,10 +497,67 @@ MonoBehaviour:
     persistence: 0.5
     lacunarity: 2
     offset: {x: 0, y: 0}
-  altitudeCooling: 0.6
+    enableWarp: 0
+    warpStrength: 1
+    warpOctaves: 2
+  altitudeCooling: 0.15
   biomes: []
+  biomeBlendZone: 0.04
   debugView: 0
-  autoRegenerate: 0
+  enableErosion: 0
+  erosionSettings:
+    numDroplets: 50000
+    maxLifetime: 30
+    inertia: 0.05
+    gravity: 4
+    erosionRadius: 3
+    sedimentCapacityFactor: 4
+    minSedimentCapacity: 0.01
+    erodeSpeed: 0.3
+    depositSpeed: 0.3
+    evaporateSpeed: 0.01
+    initialWaterVolume: 1
+    initialSpeed: 1
+  scatterLayers:
+  - label: Tree
+    prefab: {fileID: 2222111361404534124, guid: 88f2fd29f58b9734683512546acec310, type: 3}
+    noiseSettings:
+      seed: 0
+      scale: 0
+      octaves: 0
+      persistence: 0
+      lacunarity: 0
+      offset: {x: 0, y: 0}
+      enableWarp: 0
+      warpStrength: 0
+      warpOctaves: 0
+    threshold: 0.6
+    gridSpacing: 7
+    jitter: 1
+    minHeight: 0.507
+    maxHeight: 0.599
+    maxSlope: 0.148
+    scaleRange: {x: 0.8, y: 1.2}
+  - label: Rock
+    prefab: {fileID: 7405846476849542632, guid: c6308cb7062fac34e8e50600086b12a1, type: 3}
+    noiseSettings:
+      seed: 0
+      scale: 0
+      octaves: 0
+      persistence: 0
+      lacunarity: 0
+      offset: {x: 0, y: 0}
+      enableWarp: 0
+      warpStrength: 0
+      warpOctaves: 0
+    threshold: 0.711
+    gridSpacing: 7
+    jitter: 1
+    minHeight: 0
+    maxHeight: 1
+    maxSlope: 0.486
+    scaleRange: {x: 0.8, y: 1.2}
+  autoRegenerate: 1
 --- !u!23 &1720967028
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -493,7 +581,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 0}
+  - {fileID: 2100000, guid: 3e08e4dd0339e7e40a229e155e526e64, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -522,6 +610,28 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1720967025}
+  m_Mesh: {fileID: 0}
+--- !u!64 &1720967030
+MeshCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1720967025}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 0
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 5
+  m_Convex: 0
+  m_CookingOptions: 30
   m_Mesh: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:

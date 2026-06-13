@@ -1,0 +1,127 @@
+// GPU Heightmap → Mesh
+//
+// Kernel 0  GenerateHeightmap  — writes a full-resolution RFloat heightmap
+//           using 2-D FBM value noise entirely on the GPU.
+//
+// Kernel 1  GenerateVertices   — reads the heightmap and writes per-vertex
+//           positions, normals (finite-difference), and biome colors into
+//           three StructuredBuffers that the CPU then uploads to a Mesh.
+//
+// Dispatch grid: ceil(Width/8) × ceil(Height/8) × 1 for both kernels.
+
+#pragma kernel GenerateHeightmap
+#pragma kernel GenerateVertices
+
+// ── Shared resources ──────────────────────────────────────────────────────
+RWTexture2D<float>         _Heightmap;   // [Width × Height], RFloat
+RWStructuredBuffer<float3> _VertexBuf;  // [Width × Height], 12 bytes each
+RWStructuredBuffer<float3> _NormalBuf;  // [Width × Height], 12 bytes each
+RWStructuredBuffer<float4> _ColorBuf;   // [Width × Height], 16 bytes each (rgba)
+
+int   _Width;        // vertices per side X
+int   _Height;       // vertices per side Z
+float _MeshScale;    // world units per grid step
+float _HeightMul;    // world units for h = 1.0
+float _NoiseFreq;    // 1 / (noise feature size in world units)
+float _Lacunarity;   // frequency multiplier per FBM octave  (typical: 2)
+float _Persistence;  // amplitude multiplier per FBM octave  (typical: 0.5)
+int   _Octaves;      // FBM octave count
+float _OffsetX;      // world-space noise origin X  (seed-derived)
+float _OffsetZ;      // world-space noise origin Z
+float _AnimTime;     // Time.time * animSpeed — drifts the noise each frame
+
+// ── 2-D Value Noise ───────────────────────────────────────────────────────
+
+// Low-cost 2→1 hash, output ∈ [0, 1].
+float Hash12(float2 p)
+{
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+
+// Bilinear value noise with smoothstep, output ∈ [0, 1].
+float Noise2D(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+
+    return lerp(lerp(Hash12(i),               Hash12(i + float2(1, 0)), u.x),
+                lerp(Hash12(i + float2(0, 1)), Hash12(i + float2(1, 1)), u.x), u.y);
+}
+
+// Fractal Brownian Motion — sums _Octaves octaves of Noise2D.
+// Output ∈ [0, ~1] (exact max = sum of amplitudes < 1).
+float FBM2D(float2 p)
+{
+    float v = 0.0, a = 0.5, f = 1.0;
+    [loop]
+    for (int i = 0; i < 8; i++)          // static 8 prevents unroll; runtime guard below
+    {
+        if (i >= _Octaves) break;
+        v += a * Noise2D(p * f);
+        f *= _Lacunarity;
+        a *= _Persistence;
+    }
+    return v;
+}
+
+// ── Biome color palette (mirrors VoxelMeshBuilder and TerrainChunk) ───────
+
+float4 HeightColor(float t)
+{
+    if (t < 0.10) return float4(0.05, 0.15, 0.45, 1.0);  // deep water
+    if (t < 0.18) return float4(0.15, 0.35, 0.65, 1.0);  // shallow
+    if (t < 0.25) return float4(0.85, 0.80, 0.55, 1.0);  // sand
+    if (t < 0.55) return float4(0.30, 0.60, 0.20, 1.0);  // grass
+    if (t < 0.75) return float4(0.50, 0.40, 0.30, 1.0);  // rock
+    return              float4(0.90, 0.92, 0.95, 1.0);   // snow
+}
+
+// ── Kernel 0 — Heightmap ──────────────────────────────────────────────────
+
+[numthreads(8, 8, 1)]
+void GenerateHeightmap(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _Width || (int)id.y >= _Height) return;
+
+    // Convert grid coordinate to world space, then to noise space.
+    float2 worldXZ = float2(id.x * _MeshScale + _OffsetX,
+                             id.y * _MeshScale + _OffsetZ);
+    float2 noiseP  = worldXZ * _NoiseFreq + float2(_AnimTime * 0.04, 0.0);
+
+    _Heightmap[id.xy] = FBM2D(noiseP);
+}
+
+// ── Kernel 1 — Vertices, Normals, Colors ─────────────────────────────────
+
+[numthreads(8, 8, 1)]
+void GenerateVertices(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _Width || (int)id.y >= _Height) return;
+
+    int   idx = id.y * _Width + id.x;
+    float h   = _Heightmap[id.xy];
+
+    // ── Position ─────────────────────────────────────────────────────────
+    _VertexBuf[idx] = float3(id.x * _MeshScale, h * _HeightMul, id.y * _MeshScale);
+
+    // ── Normal  (finite differences, clamped at borders) ─────────────────
+    // The surface tangent in world space is:
+    //   T_x = ( meshScale, (hR - hL) * heightMul / 2, 0 )
+    //   T_z = ( 0,         (hU - hD) * heightMul / 2, meshScale )
+    // N = cross(T_x, T_z)  (simplified, then normalised).
+    uint2 sz = uint2(_Width, _Height);
+
+    float hL = _Heightmap[uint2(id.x > 0u        ? id.x - 1 : 0u,        id.y)];
+    float hR = _Heightmap[uint2(id.x < sz.x - 1u ? id.x + 1 : sz.x - 1, id.y)];
+    float hD = _Heightmap[uint2(id.x, id.y > 0u        ? id.y - 1 : 0u)];
+    float hU = _Heightmap[uint2(id.x, id.y < sz.y - 1u ? id.y + 1 : sz.y - 1)];
+
+    float scale     = _HeightMul / _MeshScale;   // steepness ratio
+    _NormalBuf[idx] = normalize(float3((hL - hR) * scale, 2.0, (hD - hU) * scale));
+
+    // ── Color ─────────────────────────────────────────────────────────────
+    _ColorBuf[idx] = HeightColor(h);
+}

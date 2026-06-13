@@ -24,5 +24,17 @@ namespace ProceduralLab.Caves
         [Tooltip("A cell becomes/stays a wall if it has >= this many wall neighbors (Moore neighborhood). 4 is the classic value.")]
         [Range(1, 8)]
         public int neighborThreshold = 4;
+
+        [Header("Connectivity")]
+        [Tooltip("Floor regions smaller than this are filled as solid rock.")]
+        [Range(0, 500)]
+        public int minRegionSize = 50;
+
+        [Tooltip("Carve tunnels so every floor region is reachable from the start.")]
+        public bool connectRooms = true;
+
+        [Tooltip("Half-width of carved tunnels in cells (1 = 3x3 passage).")]
+        [Range(1, 5)]
+        public int passageRadius = 1;
     }
 }

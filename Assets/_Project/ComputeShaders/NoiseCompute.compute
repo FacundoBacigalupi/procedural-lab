@@ -1,4 +1,4 @@
-// Phase 10 — Compute Shaders
+// GPU Noise Texture
 // Kernel: CSNoise
 //
 // Generates a coloured noise texture entirely on the GPU.

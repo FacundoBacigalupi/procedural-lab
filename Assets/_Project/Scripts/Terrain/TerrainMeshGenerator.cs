@@ -81,7 +81,7 @@ namespace ProceduralLab.Terrain
             return mesh;
         }
 
-        // Variant used by Phase 3+: accepts an externally computed color map (biomes, debug views).
+        // Accepts an externally computed color map (biomes, debug views).
         public static Mesh GenerateMeshWithColors(float[,] heightMap, TerrainSettings settings, Color[,] colorMap)
         {
             int w = heightMap.GetLength(0);

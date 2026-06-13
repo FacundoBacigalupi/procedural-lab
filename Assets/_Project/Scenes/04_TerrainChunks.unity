@@ -283,8 +283,82 @@ MonoBehaviour:
       persistence: 0.5
       lacunarity: 2
       offset: {x: 0, y: 0}
+      enableWarp: 0
+      warpStrength: 1
+      warpOctaves: 2
+    enableFalloff: 0
+    islandCenter: {x: 0, y: 0}
+    islandRadius: 80
+    falloffWidth: 40
+    squareFalloff: 0
     showDebugBounds: 1
+    temperatureNoise:
+      seed: 1000
+      scale: 120
+      octaves: 3
+      persistence: 0.5
+      lacunarity: 2
+      offset: {x: 0, y: 0}
+      enableWarp: 0
+      warpStrength: 1
+      warpOctaves: 2
+    humidityNoise:
+      seed: 2000
+      scale: 100
+      octaves: 3
+      persistence: 0.5
+      lacunarity: 2
+      offset: {x: 0, y: 0}
+      enableWarp: 0
+      warpStrength: 1
+      warpOctaves: 2
+    altitudeCooling: 0.15
+    biomes: []
+    biomeBlendZone: 0.04
+    scatterLayers:
+    - label: Tree
+      prefab: {fileID: 2222111361404534124, guid: 88f2fd29f58b9734683512546acec310, type: 3}
+      noiseSettings:
+        seed: 0
+        scale: 0
+        octaves: 0
+        persistence: 0
+        lacunarity: 0
+        offset: {x: 0, y: 0}
+        enableWarp: 0
+        warpStrength: 0
+        warpOctaves: 0
+      threshold: 0.6
+      gridSpacing: 7
+      jitter: 1
+      minHeight: 0.507
+      maxHeight: 0.599
+      maxSlope: 0.148
+      scaleRange: {x: 0.8, y: 1.2}
+    - label: Rock
+      prefab: {fileID: 7405846476849542632, guid: c6308cb7062fac34e8e50600086b12a1, type: 3}
+      noiseSettings:
+        seed: 0
+        scale: 0
+        octaves: 0
+        persistence: 0
+        lacunarity: 0
+        offset: {x: 0, y: 0}
+        enableWarp: 0
+        warpStrength: 0
+        warpOctaves: 0
+      threshold: 0.711
+      gridSpacing: 7
+      jitter: 1
+      minHeight: 0
+      maxHeight: 1
+      maxSlope: 0.486
+      scaleRange: {x: 0.8, y: 1.2}
+  terrainMaterialOverride: {fileID: 2100000, guid: 3e08e4dd0339e7e40a229e155e526e64, type: 2}
   autoRegenerate: 1
+  _debugActiveChunks: 0
+  _debugPoolAvailable: 0
+  _debugTotalCreated: 0
 --- !u!4 &1434679251
 Transform:
   m_ObjectHideFlags: 0
@@ -313,6 +387,7 @@ GameObject:
   - component: {fileID: 1451704580}
   - component: {fileID: 1451704579}
   - component: {fileID: 1451704578}
+  - component: {fileID: 1451704583}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -453,6 +528,26 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1451704583
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1451704577}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 47804076beadd7d40bfc9de6b03913b5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  terrain: {fileID: 0}
+  chunkedTerrain: {fileID: 1434679250}
+  brushRadius: 5
+  brushStrength: 0.005
+  maxDistance: 500
+  scrollSensitivity: 0.5
+  minRadius: 1
+  maxRadius: 40
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

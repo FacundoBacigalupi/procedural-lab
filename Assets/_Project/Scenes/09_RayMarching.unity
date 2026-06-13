@@ -147,6 +147,8 @@ Material:
     - _AnimSpeed: 0.5
     - _Epsilon: 0.001
     - _FogDensity: 0.05
+    - _FractalIter: 3
+    - _FractalPower: 8
     - _MaxSteps: 128
     - _SceneMode: 3
     - _SmoothK: 0.8
@@ -288,7 +290,7 @@ GameObject:
   - component: {fileID: 1471823492}
   - component: {fileID: 1471823491}
   m_Layer: 0
-  m_Name: GameObject
+  m_Name: RayMarching
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -307,12 +309,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   settings:
-    sceneMode: 3
+    sceneMode: 6
     maxSteps: 128
     epsilon: 0.001
     smoothK: 0.8
     animSpeed: 0.5
-    quadSize: 15
     fogDensity: 0.05
     primaryColor: {r: 0.3, g: 0.6, b: 1, a: 1}
     secondaryColor: {r: 1, g: 0.4, b: 0.1, a: 1}

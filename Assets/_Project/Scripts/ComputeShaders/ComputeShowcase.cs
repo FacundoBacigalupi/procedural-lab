@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace ProceduralLab.ComputeShaders
 {
-    // Phase 10 — Compute Shaders showcase.
+    // Compute Shaders showcase.
     //
     // Demonstrates two GPU compute patterns side by side:
     //
@@ -306,7 +306,7 @@ namespace ProceduralLab.ComputeShaders
 
         private void OnGUI()
         {
-            GUI.Label(new Rect(10, 10, 500, 22), "Phase 10 — Compute Shaders  |  Left: GPU Noise Texture  |  Right: GPU Particle Simulation");
+            GUI.Label(new Rect(10, 10, 500, 22), "Compute Shaders  |  Left: GPU Noise Texture  |  Right: GPU Particle Simulation");
         }
     }
 }

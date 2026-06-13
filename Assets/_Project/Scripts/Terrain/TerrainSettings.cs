@@ -27,6 +27,16 @@ namespace ProceduralLab.Terrain
         [Range(0f, 1f)]
         public float waterLevel = 0.4f;
 
+        [Header("Island Falloff")]
+        [Tooltip("Pull terrain edges to zero to create an island surrounded by water.")]
+        public bool  enableFalloff = false;
+        [Tooltip("Normalized distance from center where falloff begins (0=center, 1=edge).")]
+        [Range(0f, 0.9f)] public float falloffStart = 0.40f;
+        [Tooltip("Normalized distance where terrain reaches zero.")]
+        [Range(0.1f, 1.5f)] public float falloffEnd = 0.90f;
+        [Tooltip("Square falloff produces a rectangular island; radial produces a circular one.")]
+        public bool  squareFalloff = false;
+
         [Header("Noise")]
         public NoiseSettings noiseSettings = new NoiseSettings();
     }

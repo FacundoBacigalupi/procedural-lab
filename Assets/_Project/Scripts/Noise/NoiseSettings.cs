@@ -30,5 +30,13 @@ namespace ProceduralLab.Noise
         public float lacunarity = 2f;
 
         public Vector2 offset = Vector2.zero;
+
+        [Header("Domain Warping")]
+        [Tooltip("Warp sample coordinates using a secondary FBM pass — produces organic, river-like shapes.")]
+        public bool enableWarp = false;
+        [Tooltip("How strongly the warp displaces the sample position (world units).")]
+        [Range(0f, 4f)] public float warpStrength = 1f;
+        [Tooltip("Octaves used for the warp FBM. More = finer warp detail, but 2x cost per extra octave.")]
+        [Range(1, 4)] public int warpOctaves = 2;
     }
 }

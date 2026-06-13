@@ -4,39 +4,61 @@ namespace ProceduralLab.Biomes
 {
     public static class BiomeMapGenerator
     {
-        // Returns a color map where each pixel is the color of the matched biome.
-        // Biomes are tested in array order; the first matching rule wins.
-        // If no rule matches the fallback color is used.
+        // Returns a color map blended across all biomes weighted by how well each one
+        // matches at that point. blendZone controls the width of the transition band
+        // around each rule boundary (0 = hard edges, ~0.04 = soft blending).
         public static Color[,] GenerateBiomeColors(
-            float[,]         heightMap,
-            float[,]         temperatureMap,
-            float[,]         humidityMap,
-            float[,]         slopeMap,
+            float[,]          heightMap,
+            float[,]          temperatureMap,
+            float[,]          humidityMap,
+            float[,]          slopeMap,
             BiomeDefinition[] biomes,
-            Color             fallback)
+            Color             fallback,
+            float             blendZone = 0f)
         {
             int w = heightMap.GetLength(0);
             int d = heightMap.GetLength(1);
-            Color[,] colors = new Color[w, d];
+            Color[,] colors  = new Color[w, d];
+            float[]  weights = new float[biomes.Length];
 
             for (int z = 0; z < d; z++)
             {
                 for (int x = 0; x < w; x++)
                 {
-                    float h    = heightMap[x, z];
-                    float t    = temperatureMap[x, z];
-                    float hum  = humidityMap[x, z];
-                    float slp  = slopeMap[x, z];
+                    float h   = heightMap[x, z];
+                    float t   = temperatureMap[x, z];
+                    float hum = humidityMap[x, z];
+                    float slp = slopeMap[x, z];
 
-                    colors[x, z] = fallback;
-                    foreach (var biome in biomes)
+                    // Hard-edge fallback when blending is off.
+                    if (blendZone <= 0f)
                     {
-                        if (biome.rule.Matches(h, t, hum, slp))
+                        colors[x, z] = fallback;
+                        foreach (var biome in biomes)
                         {
-                            colors[x, z] = biome.color;
-                            break;
+                            if (biome.rule.Matches(h, t, hum, slp))
+                            {
+                                colors[x, z] = biome.color;
+                                break;
+                            }
                         }
+                        continue;
                     }
+
+                    float total = 0f;
+                    for (int i = 0; i < biomes.Length; i++)
+                    {
+                        weights[i] = biomes[i].rule.Strength(h, t, hum, slp, blendZone);
+                        total += weights[i];
+                    }
+
+                    if (total < 1e-6f) { colors[x, z] = fallback; continue; }
+
+                    Color c = Color.black;
+                    for (int i = 0; i < biomes.Length; i++)
+                        c += biomes[i].color * (weights[i] / total);
+                    c.a = 1f;
+                    colors[x, z] = c;
                 }
             }
 

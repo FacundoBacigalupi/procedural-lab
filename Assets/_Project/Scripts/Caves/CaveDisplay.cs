@@ -3,6 +3,8 @@ using UnityEngine;
 namespace ProceduralLab.Caves
 {
     // Attach to a Quad. Displays a cellular-automata cave map as a texture.
+    // Green marker = start (leftmost floor cell in the main region).
+    // Red   marker = exit  (rightmost floor cell in the main region).
     [RequireComponent(typeof(MeshRenderer))]
     public class CaveDisplay : MonoBehaviour
     {
@@ -11,6 +13,13 @@ namespace ProceduralLab.Caves
         [Header("Colors")]
         [SerializeField] private Color wallColor  = Color.black;
         [SerializeField] private Color floorColor = Color.white;
+        [SerializeField] private Color startColor = Color.green;
+        [SerializeField] private Color exitColor  = Color.red;
+
+        [Header("Marker")]
+        [Tooltip("Radius in pixels of the start / exit markers drawn on the texture.")]
+        [Range(1, 10)]
+        [SerializeField] private int markerRadius = 3;
 
         [Header("Auto Regenerate")]
         [Tooltip("Regenerate automatically whenever a setting changes in the Inspector.")]
@@ -44,10 +53,14 @@ namespace ProceduralLab.Caves
             if (_renderer == null) _renderer = GetComponent<MeshRenderer>();
             EnsureMaterial();
 
-            bool[,] map = CellularAutomataGenerator.GenerateMap(settings);
-            _texture = MapToTexture(map, settings.width, settings.height);
-            _renderer.sharedMaterial.mainTexture = _texture;
+            CaveResult result = CellularAutomataGenerator.GenerateConnected(settings);
 
+            _texture = MapToTexture(result.map, settings.width, settings.height);
+            DrawMarker(_texture, result.start, startColor);
+            DrawMarker(_texture, result.exit,  exitColor);
+            _texture.Apply();
+
+            _renderer.sharedMaterial.mainTexture = _texture;
             _settingsSnapshot = JsonUtility.ToJson(settings) + wallColor + floorColor;
         }
 
@@ -57,6 +70,8 @@ namespace ProceduralLab.Caves
             settings.seed = Random.Range(0, int.MaxValue);
             Generate();
         }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
 
         private Texture2D MapToTexture(bool[,] map, int w, int h)
         {
@@ -72,8 +87,21 @@ namespace ProceduralLab.Caves
                     pixels[y * w + x] = map[x, y] ? wallColor : floorColor;
 
             tex.SetPixels(pixels);
-            tex.Apply();
+            // Apply is called after markers are drawn.
             return tex;
+        }
+
+        private void DrawMarker(Texture2D tex, Vector2Int center, Color color)
+        {
+            int w = tex.width, h = tex.height;
+            for (int dy = -markerRadius; dy <= markerRadius; dy++)
+                for (int dx = -markerRadius; dx <= markerRadius; dx++)
+                {
+                    if (dx * dx + dy * dy > markerRadius * markerRadius) continue;
+                    int px = center.x + dx, py = center.y + dy;
+                    if (px >= 0 && px < w && py >= 0 && py < h)
+                        tex.SetPixel(px, py, color);
+                }
         }
 
         private void EnsureMaterial()

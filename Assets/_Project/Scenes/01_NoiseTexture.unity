@@ -524,6 +524,9 @@ MonoBehaviour:
     persistence: 0.5
     lacunarity: 2
     offset: {x: 0, y: 0}
+    enableWarp: 0
+    warpStrength: 1
+    warpOctaves: 2
   autoRegenerate: 0
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
