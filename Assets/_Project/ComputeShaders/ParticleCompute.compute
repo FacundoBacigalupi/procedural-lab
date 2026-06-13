@@ -1,0 +1,141 @@
+// Phase 10 — Compute Shaders
+// Kernels: CSInit, CSUpdate
+//
+// GPU particle simulation using a structured buffer.
+// CSInit  — one-time random spawn (dispatched once on create/reset).
+// CSUpdate— per-frame physics: attractor pull, damping, life, respawn.
+// Each thread owns exactly one particle; all run in parallel.
+
+#pragma kernel CSInit
+#pragma kernel CSUpdate
+
+// Must match GPUParticle in ComputeShowcase.cs (same field order, same sizes).
+struct GPUParticle
+{
+    float3 position; // 12 bytes
+    float  life;     //  4 bytes  → offset 12
+    float3 velocity; // 12 bytes  → offset 16
+    float  maxLife;  //  4 bytes  → offset 28
+    float4 color;    // 16 bytes  → offset 32
+};                   // total: 48 bytes
+
+RWStructuredBuffer<GPUParticle> _Particles;
+
+uint  _ParticleCount;
+int   _Seed;
+float _SpawnRadius;
+float _MaxLife;
+
+// CSUpdate only:
+float  _DeltaTime;
+float  _Time;
+float  _AttractorStrength;
+float  _AttractorRadius;
+float  _AttractorSpeed;
+float  _Damping;
+float4 _PrimaryColor;
+float4 _SecondaryColor;
+
+// ──────────────────────────────────────────────────────────────────────────
+// Hash helpers — fast pseudo-random from a scalar seed.
+// ──────────────────────────────────────────────────────────────────────────
+
+float hash1(float n) { return frac(sin(n) * 43758.5453); }
+
+float3 hash3(float n)
+{
+    return float3(hash1(n), hash1(n + 127.1), hash1(n + 311.7));
+}
+
+// Spawn a particle randomly inside a sphere of radius r.
+float3 randomInSphere(float n, float r)
+{
+    float3 h = hash3(n) * 2.0 - 1.0;
+    float  s = hash1(n + 999.9);
+    return normalize(h) * r * pow(s, 0.333); // volume-uniform distribution
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// CSInit — initialise all particles with random positions and staggered lives
+// so they don't all expire at the same time.
+// ──────────────────────────────────────────────────────────────────────────
+
+[numthreads(64, 1, 1)]
+void CSInit(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _ParticleCount) return;
+
+    float seed = (float)id.x + (float)_Seed * 137.1;
+
+    GPUParticle p;
+    p.position = randomInSphere(seed, _SpawnRadius);
+    p.velocity = float3(0, 0, 0);
+    p.life     = hash1(seed + 77.3) * _MaxLife;   // staggered start
+    p.maxLife  = _MaxLife;
+    p.color    = _PrimaryColor;
+    _Particles[id.x] = p;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// CSUpdate — physics step executed every frame.
+//
+// Two attractors orbit on perpendicular axes so particles are pulled in
+// complex figure-eight patterns.  When a particle's life reaches zero it is
+// re-spawned at a random position so the simulation runs indefinitely.
+// ──────────────────────────────────────────────────────────────────────────
+
+[numthreads(64, 1, 1)]
+void CSUpdate(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _ParticleCount) return;
+
+    GPUParticle p = _Particles[id.x];
+
+    // Two attractors on perpendicular orbital planes.
+    float t = _Time * _AttractorSpeed;
+    float3 attr1 = float3(sin(t)         * _AttractorRadius,
+                          cos(t * 0.7)   * _AttractorRadius * 0.5,
+                          cos(t)         * _AttractorRadius);
+    float3 attr2 = float3(cos(t * 1.3)   * _AttractorRadius * 0.8,
+                          sin(t * 0.9)   * _AttractorRadius,
+                          sin(t * 1.1)   * _AttractorRadius * 0.6);
+
+    // Attraction toward whichever attractor is closer.
+    float3 toA1 = attr1 - p.position;
+    float3 toA2 = attr2 - p.position;
+    float  d1   = length(toA1) + 0.001;
+    float  d2   = length(toA2) + 0.001;
+    float3 force;
+    float  blend;
+    if (d1 < d2)
+    {
+        force = normalize(toA1) * _AttractorStrength / (d1 + 1.0);
+        blend = saturate(d1 / (_AttractorRadius * 2.0));
+    }
+    else
+    {
+        force = normalize(toA2) * _AttractorStrength / (d2 + 1.0);
+        blend = saturate(d2 / (_AttractorRadius * 2.0));
+    }
+
+    p.velocity = (p.velocity + force * _DeltaTime) * _Damping;
+    p.position += p.velocity * _DeltaTime;
+    p.life     -= _DeltaTime;
+
+    // Colour blends between primary (far from attractor) and secondary (close).
+    p.color = lerp(_SecondaryColor, _PrimaryColor, blend);
+    // Alpha encodes remaining life fraction for scale-by-life on CPU side.
+    p.color.a = saturate(p.life / p.maxLife);
+
+    // Respawn: scatter back to a random position on the spawn sphere.
+    if (p.life <= 0)
+    {
+        float seed = (float)id.x + _Time * 31.7;
+        p.position = randomInSphere(seed, _SpawnRadius);
+        p.velocity = float3(0, 0, 0);
+        p.life     = _MaxLife;
+        p.color.a  = 1.0;
+    }
+
+    _Particles[id.x] = p;
+}
